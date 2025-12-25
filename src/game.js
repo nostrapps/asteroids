@@ -5,6 +5,147 @@
 
 import * as nostr from './nostr.js'
 
+// Audio context and sounds
+let audioCtx = null
+let masterGain = null
+
+function initAudio() {
+  if (audioCtx) return
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)()
+  masterGain = audioCtx.createGain()
+  masterGain.gain.value = 0.3
+  masterGain.connect(audioCtx.destination)
+}
+
+function playTone(freq, duration, type = 'square', attack = 0.01, decay = 0.1) {
+  if (!audioCtx) return
+  const osc = audioCtx.createOscillator()
+  const gain = audioCtx.createGain()
+  osc.type = type
+  osc.frequency.setValueAtTime(freq, audioCtx.currentTime)
+  gain.gain.setValueAtTime(0, audioCtx.currentTime)
+  gain.gain.linearRampToValueAtTime(0.3, audioCtx.currentTime + attack)
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration)
+  osc.connect(gain)
+  gain.connect(masterGain)
+  osc.start()
+  osc.stop(audioCtx.currentTime + duration)
+}
+
+function playShoot() {
+  if (!audioCtx) return
+  // Quick laser zap
+  const osc = audioCtx.createOscillator()
+  const gain = audioCtx.createGain()
+  osc.type = 'square'
+  osc.frequency.setValueAtTime(880, audioCtx.currentTime)
+  osc.frequency.exponentialRampToValueAtTime(110, audioCtx.currentTime + 0.1)
+  gain.gain.setValueAtTime(0.15, audioCtx.currentTime)
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.1)
+  osc.connect(gain)
+  gain.connect(masterGain)
+  osc.start()
+  osc.stop(audioCtx.currentTime + 0.1)
+}
+
+function playExplosion(size) {
+  if (!audioCtx) return
+  // Noise burst for explosion
+  const bufferSize = audioCtx.sampleRate * 0.3
+  const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate)
+  const data = buffer.getChannelData(0)
+  for (let i = 0; i < bufferSize; i++) {
+    data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufferSize, 2)
+  }
+  const noise = audioCtx.createBufferSource()
+  noise.buffer = buffer
+
+  const filter = audioCtx.createBiquadFilter()
+  filter.type = 'lowpass'
+  filter.frequency.setValueAtTime(1000 + size * 500, audioCtx.currentTime)
+  filter.frequency.exponentialRampToValueAtTime(100, audioCtx.currentTime + 0.3)
+
+  const gain = audioCtx.createGain()
+  gain.gain.setValueAtTime(0.3 * size / 3, audioCtx.currentTime)
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.3)
+
+  noise.connect(filter)
+  filter.connect(gain)
+  gain.connect(masterGain)
+  noise.start()
+}
+
+function playPowerup() {
+  if (!audioCtx) return
+  // Ascending arpeggio chime
+  const notes = [523, 659, 784, 1047] // C5, E5, G5, C6
+  notes.forEach((freq, i) => {
+    setTimeout(() => playTone(freq, 0.15, 'sine', 0.01, 0.1), i * 50)
+  })
+}
+
+function playThrust() {
+  if (!audioCtx || thrustSound) return
+  // Continuous low rumble
+  thrustSound = audioCtx.createOscillator()
+  thrustGain = audioCtx.createGain()
+  thrustSound.type = 'sawtooth'
+  thrustSound.frequency.setValueAtTime(55, audioCtx.currentTime)
+  thrustGain.gain.setValueAtTime(0, audioCtx.currentTime)
+  thrustGain.gain.linearRampToValueAtTime(0.08, audioCtx.currentTime + 0.1)
+
+  const filter = audioCtx.createBiquadFilter()
+  filter.type = 'lowpass'
+  filter.frequency.value = 200
+
+  thrustSound.connect(filter)
+  filter.connect(thrustGain)
+  thrustGain.connect(masterGain)
+  thrustSound.start()
+}
+
+function stopThrust() {
+  if (thrustSound) {
+    thrustGain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.1)
+    setTimeout(() => {
+      try { thrustSound.stop() } catch(e) {}
+      thrustSound = null
+      thrustGain = null
+    }, 150)
+  }
+}
+
+function playDeath() {
+  if (!audioCtx) return
+  // Descending doom tone
+  const osc = audioCtx.createOscillator()
+  const gain = audioCtx.createGain()
+  osc.type = 'sawtooth'
+  osc.frequency.setValueAtTime(440, audioCtx.currentTime)
+  osc.frequency.exponentialRampToValueAtTime(55, audioCtx.currentTime + 0.8)
+  gain.gain.setValueAtTime(0.25, audioCtx.currentTime)
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.8)
+  osc.connect(gain)
+  gain.connect(masterGain)
+  osc.start()
+  osc.stop(audioCtx.currentTime + 0.8)
+
+  // Add some noise
+  playExplosion(3)
+}
+
+function playChime(note = 0) {
+  if (!audioCtx) return
+  // Melodic chime like Spheres of Chaos
+  const baseFreq = 220 * Math.pow(2, note / 12)
+  playTone(baseFreq, 0.3, 'sine', 0.01, 0.2)
+  playTone(baseFreq * 2, 0.2, 'sine', 0.02, 0.15)
+}
+
+let thrustSound = null
+let thrustGain = null
+let lastChime = 0
+
 // Canvas and context
 let canvas, ctx
 let width, height
@@ -95,6 +236,7 @@ function createStarfield() {
 
 function setupControls() {
   document.addEventListener('keydown', e => {
+    initAudio() // Initialize on first interaction
     keys[e.code] = true
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
       e.preventDefault()
@@ -123,7 +265,7 @@ function setupControls() {
   const btnFire = document.getElementById('btn-fire')
 
   const addTouchControl = (btn, code) => {
-    btn.addEventListener('touchstart', e => { e.preventDefault(); keys[code] = true })
+    btn.addEventListener('touchstart', e => { e.preventDefault(); initAudio(); keys[code] = true })
     btn.addEventListener('touchend', e => { e.preventDefault(); keys[code] = false })
   }
 
@@ -330,9 +472,11 @@ function update() {
   if (keys['ArrowRight'] || keys['KeyD']) ship.angle += SHIP_ROTATION
 
   // Ship thrust
-  if (keys['ArrowUp'] || keys['KeyW']) {
+  const thrusting = keys['ArrowUp'] || keys['KeyW']
+  if (thrusting) {
     ship.vx += Math.cos(ship.angle) * SHIP_THRUST
     ship.vy += Math.sin(ship.angle) * SHIP_THRUST
+    playThrust()
 
     // Thrust particles
     if (Math.random() > 0.3) {
@@ -348,6 +492,8 @@ function update() {
         size: Math.random() * 3 + 2
       })
     }
+  } else {
+    stopThrust()
   }
 
   // Ship friction and movement
@@ -370,6 +516,7 @@ function update() {
   const fireRate = rapidFire > 0 ? 5 : 12
   if (keys['Space'] && (!ship.lastShot || ship.lastShot <= 0)) {
     ship.lastShot = fireRate
+    playShoot()
 
     const numBullets = spreadShot > 0 ? 5 : 1
     const spreadAngle = spreadShot > 0 ? 0.3 : 0
@@ -451,6 +598,7 @@ function update() {
     const dx = ship.x - p.x
     const dy = ship.y - p.y
     if (Math.sqrt(dx * dx + dy * dy) < 25) {
+      playPowerup()
       switch (p.type) {
         case 'rapid': rapidFire = 300; break
         case 'spread': spreadShot = 300; break
@@ -477,6 +625,14 @@ function update() {
         score += points
         scoreEl.textContent = score
 
+        // Sound effects
+        playExplosion(a.size)
+        // Play melodic chime based on score
+        if (Date.now() - lastChime > 50) {
+          playChime((score / 50) % 12)
+          lastChime = Date.now()
+        }
+
         spawnExplosion(a.x, a.y, a.size, a.hue)
 
         if (a.size > 1) {
@@ -501,6 +657,8 @@ function update() {
       if (Math.sqrt(dx * dx + dy * dy) < a.radius + SHIP_SIZE * 0.6) {
         lives--
         livesEl.textContent = lives
+        playDeath()
+        stopThrust()
 
         spawnExplosion(ship.x, ship.y, 3, ship.hue)
 
